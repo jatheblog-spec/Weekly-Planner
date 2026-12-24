@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>School Weekly Plan</title>
+  <style>
+    :root {
+      --bg: #f7f7f5;
+      --card: #ffffff;
+      --text: #1f2328;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --accent: #2563eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+    .container { max-width: 960px; margin: 0 auto; }
+    h1, h2 { margin: 0 0 12px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    button {
+      border: 1px solid var(--border);
+      background: var(--card);
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .day-card, .section-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .day-header { font-weight: 600; margin-bottom: 8px; }
+    .today { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .todo-row { display: flex; gap: 8px; margin-bottom: 8px; }
+    .todo-row input {
+      flex: 1;
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    ul { list-style: none; padding: 0; margin: 0; }
+    li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 6px;
+      text-align: center;
+    }
+    .cal-day { padding: 8px; border-radius: 8px; border: 1px solid var(--border); }
+    .cal-today { background: var(--accent); color: #fff; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>School Weekly Plan</h1>
+    <div class="toolbar">
+      <button onclick="clearCompleted()">Clear Completed</button>
+    </div>
+
+    <div class="grid" id="days"></div>
+
+    <div class="section-card" style="margin-bottom: 24px;">
+      <h2>Assignment Tracker</h2>
+      <div class="todo-row">
+        <input id="assignmentInput" placeholder="Add assignment (e.g., History Essay - Due Fri)..." />
+        <button onclick="addAssignment()">Add</button>
+      </div>
+      <ul id="assignments"></ul>
+    </div>
+
+    <div class="section-card">
+      <h2>Calendar — December 2026</h2>
+      <div class="cal-grid" id="calendar"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+    const SUPABASE_URL = "https://fvwyshqkopfclwexdcok.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_RjXs3XSzeIRzq5C6hVLUoA_WMaQpSyT";
+    const BOARD_ID = "jada-school-plan";
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const DAYS = [
+      { label: "Monday", date: "Dec 21", dayNum: 21 },
+      { label: "Tuesday", date: "Dec 22", dayNum: 22 },
+      { label: "Wednesday", date: "Dec 23", dayNum: 23 },
+      { label: "Thursday", date: "Dec 24", dayNum: 24, today: true },
+      { label: "Friday", date: "Dec 25", dayNum: 25 },
+      { label: "Saturday", date: "Dec 26", dayNum: 26 },
+      { label: "Sunday", date: "Dec 27", dayNum: 27 }
+    ];
+
+    let todos = [];
+    let assignments = [];
+
+    async function loadAll() {
+      const [todoRes, assignRes] = await Promise.all([
+        supabase.from("weekly_todos").select("*").eq("board_id", BOARD_ID).order("created_at"),
+        supabase.from("assignments").select("*").eq("board_id", BOARD_ID).order("created_at")
+      ]);
+      todos = todoRes.data || [];
+      assignments = assignRes.data || [];
+      renderDays();
+      renderAssignments();
+    }
+
+    function renderDays() {
+      const root = document.getElementById("days");
+      root.innerHTML = "";
+      DAYS.forEach(d => {
+        const list = todos.filter(t => t.day === d.label);
+        const card = document.createElement("div");
+        card.className = `day-card ${d.today ? "today" : ""}`;
+        card.innerHTML = `
+          <div class="day-header">${d.label} · ${d.date}${d.today ? " (TODAY)" : ""}</div>
+          <div class="todo-row">
+            <input placeholder="Add to-do (e.g. 1:00pm)..." data-day="${d.label}" />
+            <button data-add="${d.label}">+</button>
+          </div>
+          <ul>
+            ${list.map(item => `
+              <li>
+                <input type="checkbox" ${item.done ? "checked" : ""} data-toggle="${item.id}" />
+                <span style="${item.done ? "text-decoration:line-through;color:#6b7280" : ""}">${escapeHtml(item.text)}</span>
+              </li>
+            `).join("")}
+          </ul>
+        `;
+        root.appendChild(card);
+      });
+
+      root.querySelectorAll("input[data-day]").forEach(input => {
+        input.addEventListener("keydown", e => {
+          if (e.key === "Enter") addTodo(input.dataset.day, input);
+        });
+      });
+      root.querySelectorAll("button[data-add]").forEach(btn => {
+        btn.addEventListener("click", () => addTodo(btn.dataset.add, btn.previousElementSibling));
+      });
+      root.querySelectorAll("input[data-toggle]").forEach(cb => {
+        cb.addEventListener("change", () => toggleTodo(cb.dataset.toggle, cb.checked));
+      });
+    }
+
+    async function addTodo(day, input) {
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+      await supabase.from("weekly_todos").insert({ board_id: BOARD_ID, day, text, done: false });
+      await loadAll();
+    }
+
+    async function toggleTodo(id, done) {
+      await supabase.from("weekly_todos").update({ done }).eq("id", id);
+      await loadAll();
+    }
+
+    window.clearCompleted = async function () {
+      await supabase.from("weekly_todos").delete().eq("board_id", BOARD_ID).eq("done", true);
+      await loadAll();
+    };
+
+    window.addAssignment = async function () {
+      const input = document.getElementById("assignmentInput");
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+      await supabase.from("assignments").insert({ board_id: BOARD_ID, text });
+      await loadAll();
+    };
+
+    function renderAssignments() {
+      const ul = document.getElementById("assignments");
+      ul.innerHTML = assignments.map(a => `
+        <li>${escapeHtml(a.text)} <button data-remove="${a.id}">×</button></li>
+      `).join("");
+      ul.querySelectorAll("button[data-remove]").forEach(btn => {
+        btn.addEventListener("click", () => removeAssignment(btn.dataset.remove));
+      });
+    }
+
+    async function removeAssignment(id) {
+      await supabase.from("assignments").delete().eq("id", id);
+      await loadAll();
+    }
+
+    function renderCalendar() {
+      const cal = document.getElementById("calendar");
+      const headers = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+      cal.innerHTML = headers.map(h => `<div style="font-weight:600;color:#6b7280">${h}</div>`).join("");
+      for (let day = 1; day <= 31; day++) {
+        cal.innerHTML += `<div class="cal-day ${day === 24 ? "cal-today" : ""}">${day}</div>`;
+      }
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+    }
+
+    supabase
+      .channel("plan-sync")
+      .on("postgres_changes", { event: "*", schema: "public", table: "weekly_todos" }, loadAll)
+      .on("postgres_changes", { event: "*", schema: "public", table: "assignments" }, loadAll)
+      .subscribe();
+
+    renderCalendar();
+    loadAll();
+  </script>
+</body>
+</html>
